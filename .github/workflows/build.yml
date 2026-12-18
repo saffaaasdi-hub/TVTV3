@@ -1,0 +1,51 @@
+name: Build APK
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    paths:
+      - index.html
+      - www/index.html
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Show files
+        run: ls -la . www native 2>/dev/null || true
+      - name: Arrange files
+        run: |
+          mkdir -p www native
+          [ -f www/index.html ] || cp index.html www/index.html
+          [ -f native/MainActivity.java ] || cp MainActivity.java native/MainActivity.java
+      - name: Prepare Android project
+        run: |
+          if [ -f build-apk.js ]; then
+            node build-apk.js --prepare-only
+          else
+            mkdir -p scripts
+            [ -f scripts/patch-android.py ] || cp patch-android.py scripts/patch-android.py
+            npm install
+            npx cap add android
+            python3 scripts/patch-android.py
+            npx cap sync android
+          fi
+      - name: Build
+        working-directory: android
+        run: chmod +x gradlew && ./gradlew assembleDebug
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp android/app/build/outputs/apk/debug/app-debug.apk IPTV-Safa.apk
+          gh release delete latest --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create latest IPTV-Safa.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "IPTV Safa" --notes "latest build" --latest
